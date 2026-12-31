@@ -1,15 +1,88 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-cn">
     <head>
         <meta charset="UTF-8">
-        <title>占位符</title>
+        <title>占位符 // INDEX</title>
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <link rel="stylesheet" type="text/css" href="style.css">
-    <head>
+    </head>
     <body lang="zh-cn">
-        <h1>占位符</h1>
-        <p>本页面仅仅为了引导而存在</p>
-        <a href="tree.html">Go to tree</a>
-        <a href="AtomicSimulator.html">原子模拟器</a>
+        <!-- 故障特效层 -->
+        <div class="crt" aria-hidden="true"></div>
+        <div class="noise" aria-hidden="true"></div>
+
+        <main class="terminal">
+            <!-- 终端状态栏 -->
+            <div class="status-bar">
+                <span class="dot red"></span>
+                <span class="dot yellow"></span>
+                <span class="dot green"></span>
+                <span class="path">C:\INDEX\PORTAL.EXE</span>
+                <span class="err-code">ERR 0x00FF · FILE NOT FOUND</span>
+            </div>
+
+            <!-- 故障标题 -->
+            <h1 class="glitch" data-text="占位符">占位符</h1>
+
+            <p class="sub" id="sub" data-text="本页面仅仅为了引导而存在">本页面仅仅为了引导而存在</p>
+
+            <p class="err-line">// WARNING: 这不是终点，只是通往其它文件的中转站</p>
+
+            <!-- 跳转入口 -->
+            <nav class="links" aria-label="文件跳转">
+                <a class="btn" href="tree.html">
+                    <span class="key">01</span>
+                    <span class="label">??????</span>
+                    <span class="arrow">&gt;</span>
+                </a>
+                <a class="btn" href="AtomicSimulator.html">
+                    <span class="key">02</span>
+                    <span class="label">原子模拟器</span>
+                    <span class="arrow">&gt;</span>
+                </a>
+            </nav>
+
+            <div class="footer-line">
+                <span class="cursor">█</span> waiting for input...
+            </div>
+        </main>
+
+        <script>
+        (function () {
+            var sub = document.getElementById('sub');
+            if (!sub) return;
+
+            var original = sub.getAttribute('data-text') || sub.textContent;
+            var chars = '01#@$%&*<>/\\|=+-_?▓▒░█错误占位符';
+            var timer = null;
+
+            function scramble(duration) {
+                var start = performance.now();
+                clearInterval(timer);
+                timer = setInterval(function () {
+                    var p = Math.min((performance.now() - start) / duration, 1);
+                    var out = '';
+                    for (var i = 0; i < original.length; i++) {
+                        out += (i / original.length < p)
+                            ? original[i]
+                            : chars[Math.floor(Math.random() * chars.length)];
+                    }
+                    sub.textContent = out;
+                    if (p >= 1) {
+                        clearInterval(timer);
+                        sub.textContent = original;
+                    }
+                }, 40);
+            }
+
+            // 进页面时先乱码一次
+            scramble(900);
+
+            // 之后随机抖动
+            setInterval(function () {
+                if (Math.random() < 0.6) scramble(700);
+            }, 3200);
+        })();
+        </script>
     </body>
 </html>
