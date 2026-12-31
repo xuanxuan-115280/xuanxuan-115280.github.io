@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tree</title>
+<link rel="stylesheet" type="text/css" href="style.css">
+</style>
+</head>
+<body>
+
+<button id="play">播放背景音乐</button>
+<br>
+
+<a href="javascript:void(0)" onclick="behind()">
+  <img src="tree.gif" alt="tree">
+</a>
+
+<audio src="he is behind it.mp3" id="man" loop preload="auto"></audio>
+
+<script>
+  document.getElementById("play").addEventListener("click", () => {
+    const bgm = document.getElementById("man");
+    bgm.playbackRate=0.9;
+    bgm.preservesPitch=false;
+    if (bgm.paused) {
+      bgm.play().catch(err => alert("播放失败：" + err.message));
+    } else {
+      bgm.pause();
+    }
+  });
+
+  let flag = false;
+
+  function behind() {
+    if (!flag) {
+      alert("*树后有一个男人");
+      alert("*他似乎给了你什么");
+      if(confirm("*是否拿去？"))alert("*你获得了蛋");
+      flag = true;
+    } else {
+      alert("*树后未曾有个男人");
+    }
+  }
+</script>
+
+</body>
+</html>

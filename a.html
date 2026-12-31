@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>微观粒子模拟 · 强核力 / 电磁力 / 化学键</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #070910;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Microsoft YaHei", sans-serif;
+    -webkit-user-select: none; user-select: none;
+    touch-action: none;
+  }
+  canvas { display: block; position: fixed; inset: 0; }
+
+  #hud {
+    position: fixed; top: 16px; left: 16px;
+    padding: 12px 16px;
+    background: rgba(16, 22, 34, 0.62);
+    border: 1px solid rgba(120, 170, 230, 0.18);
+    border-radius: 12px;
+    backdrop-filter: blur(8px);
+    color: #b9c8d8; font-size: 13px; line-height: 1.9;
+    pointer-events: none;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  }
+  #hud .ttl {
+    font-size: 12px; letter-spacing: 2px; color: #5d7a99;
+    margin-bottom: 6px; text-transform: uppercase;
+  }
+  #hud .row { display: flex; align-items: center; gap: 8px; }
+  #hud .row b { color: #e6f0ff; font-weight: 600; margin-left: auto; padding-left: 14px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; }
+  .dot.p { background: #ff6b6b; box-shadow: 0 0 9px #ff2d2d; }
+  .dot.n { background: #9fb0c4; box-shadow: 0 0 9px #5d6f86; }
+  .dot.e { background: #5ce1ff; box-shadow: 0 0 9px #00b4ff; }
+
+  #panel {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
+    padding: 10px 12px;
+    background: rgba(16, 22, 34, 0.62);
+    border: 1px solid rgba(120, 170, 230, 0.18);
+    border-radius: 14px;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+    max-width: calc(100vw - 24px);
+  }
+  button {
+    font-family: inherit; font-size: 13px; color: #cfe0f2;
+    padding: 8px 14px;
+    background: rgba(46, 68, 100, 0.45);
+    border: 1px solid rgba(120, 170, 230, 0.24);
+    border-radius: 9px;
+    cursor: pointer;
+    transition: all .16s ease;
+    white-space: nowrap;
+  }
+  button:hover {
+    background: rgba(72, 116, 175, 0.55);
+    border-color: rgba(140, 200, 255, 0.55);
+    color: #ffffff;
+    transform: translateY(-1px);
+  }
+  button:active { transform: translateY(0) scale(0.97); }
+  button.on {
+    background: rgba(40, 175, 145, 0.35);
+    border-color: rgba(80, 255, 200, 0.55);
+    color: #9dffe0;
+  }
+  button.pause { background: rgba(160, 110, 40, 0.35); border-color: rgba(255, 190, 90, 0.45); color: #ffd88a; }
+
+  #legend {
+    position: fixed; bottom: 18px; right: 16px;
+    padding: 10px 14px;
+    background: rgba(16, 22, 34, 0.5);
+    border: 1px solid rgba(120, 170, 230, 0.14);
+    border-radius: 11px;
+    color: #7f93a8; font-size: 11px; line-height: 1.85;
+    backdrop-filter: blur(8px);
+    pointer-events: none;
+  }
+  #legend b { color: #93adc7; font-weight: 600; }
+  #legend .k { color: #4fe8b0; }
+  @media (max-width: 700px) {
+    #legend { display: none; }
+    #hud { font-size: 12px; padding: 9px 12px; }
+    button { font-size: 12px; padding: 7px 10px; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="scene"></canvas>
+
+<div id="hud">
+  <div class="ttl">粒子统计</div>
+  <div class="row"><span class="dot p"></span>质子 <b id="cnt-p">0</b></div>
+  <div class="row"><span class="dot n"></span>中子 <b id="cnt-n">0</b></div>
+  <div class="row"><span class="dot e"></span>电子 <b id="cnt-e">0</b></div>
+</div>
+
+<div id="panel">
+  <button id="btn-p">＋ 质子</button>
+  <button id="btn-n">＋ 中子</button>
+  <button id="btn-e">＋ 电子</button>
+  <button id="btn-bonds" class="on">强核力：开</button>
+  <button id="btn-pause" class="pause">暂停</button>
+  <button id="btn-reset">重置</button>
+</div>
+
+<div id="legend">
+  <b>强核力</b> 核子间短程吸引（同核）<br>
+  <b>异核斥力</b> 防止两个核直接合并<br>
+  <b>壳层势</b> 电子被束缚在量子化半径上<br>
+  <b>泡利斥力</b> 同自旋电子短程强排斥<br>
+  <b class="k">化学键</b> 电子同时被两个核共享时显示虚线<br>
+  <b>操作</b> 左键拖动粒子 · 右键删除粒子
+</div>
+
+<script>
+(() => {
+"use strict";
+
+/* ============================================================
+   基础设置
+   ============================================================ */
+const canvas = document.getElementById("scene");
+const ctx = canvas.getContext("2d", { alpha: false });
+
+let W = 0, H = 0;
+const DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+function resize() {
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width  = Math.floor(W * DPR);
+  canvas.height = Math.floor(H * DPR);
+  canvas.style.width  = W + "px";
+  canvas.style.height = H + "px";
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = "#070910";
+  ctx.fillRect(0, 0, W, H);
+}
+
+/* ============================================================
+   物理常量
+   ============================================================ */
+const K_E          = 1500;  // 库仑力常数（带软化）
+const SOFT         = 15;    // 库仑软化长度
+
+const K_STRONG     = 25;    // 同核强核力吸引强度
+const R0           = 18;    // 同核强核力平衡距离
+const RANGE        = 40;    // 同核强核力作用半径
+const K_REPEL      = 80;    // 同核强核力近距离斥力
+
+const RANGE_CORE   = 45;    // 异核斥力作用半径
+const K_CORE_REPEL = 4;     // 异核斥力强度（防止核直接合并）
+
+const K_G          = 0.01;  // 引力常数（极小）
+
+/* ---- 电子壳层 / 量子化 ---- */
+const SHELL_BASE   = 30;    // 第一壳层平衡半径（px）
+const MORSE_D      = 8;     // 莫尔斯势阱深度
+const MORSE_A      = 0.08;  // 莫尔斯势宽度
+const K_COUL_SHELL = 400;   // 电子-质子长程库仑吸引
+const SOFT_SHELL   = 30;    // 库仑软化
+
+/* ---- 泡利排斥 ---- */
+const K_PAULI      = 40;    // 同自旋电子排斥强度
+const L_PAULI      = 8;     // 泡利排斥特征长度
+
+const SUBSTEPS     = 2;
+const DT           = 0.5;
+const MAX_PARTICLES = 300;
+
+/* ============================================================
+   粒子类型
+   ============================================================ */
+const TYPES = {
+  proton:   { mass: 40, charge:  1, radius: 7, color: "#ff6b6b",
+              glow: "#ff1a1a", label: "+", nucleon: true  },
+  neutron:  { mass: 40, charge:  0, radius: 7, color: "#9fb0c4",
+              glow: "#5d6f86", label: "0", nucleon: true  },
+  electron: { mass: 2,  charge: -1, radius: 4, color: "#5ce1ff",
+              glow: "#00b4ff", label: "−", nucleon: false }
+};
+
+let nextNucleusId = 1;
+
+class Particle {
+  constructor(type, x, y, vx = 0, vy = 0, nucleusId = 0) {
+    const t = TYPES[type];
+    this.type     = type;
+    this.x = x;  this.y = y;
+    this.vx = vx; this.vy = vy;
+    this.fx = 0;  this.fy = 0;
+    this.mass     = t.mass;
+    this.charge   = t.charge;
+    this.radius   = t.radius;
+    this.color    = t.color;
+    this.glow     = t.glow;
+    this.label    = t.label;
+    this.nucleon  = t.nucleon;
+    this.isElectron = (type === "electron");
+
+    if (this.nucleon) {
+      this.nucleusId = nucleusId || nextNucleusId++;
+    } else {
+      this.shell = 1;                                  // 主量子数
+      this.spin  = Math.random() < 0.5 ? 1 : -1;       // 自旋 ±1
+    }
+  }
+}
+
+/* 壳层半径（量子化） */
+function shellRadius(shell) {
+  return SHELL_BASE * Math.pow(shell, 1.1);
+}
+
+/* ============================================================
+   全局状态
+   ============================================================ */
+let particles = [];
+let running   = true;
+let showBonds = true;
+
+let dragTarget = null;
+let mouseX = 0, mouseY = 0;
+
+/* ============================================================
+   物理步进
+   ============================================================ */
+function stepPhysics() {
+  const n = particles.length;
+  if (n === 0) return;
+
+  for (let s = 0; s < SUBSTEPS; s++) {
+
+    /* ---- 清零受力 ---- */
+    for (let i = 0; i < n; i++) {
+      particles[i].fx = 0;
+      particles[i].fy = 0;
+    }
+
+    /* ---- 两两相互作用 ---- */
+    for (let i = 0; i < n; i++) {
+      const a = particles[i];
+      for (let j = i + 1; j < n; j++) {
+        const b = particles[j];
+
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let r2 = dx * dx + dy * dy;
+
+        if (r2 < 0.25) {
+          dx += (Math.random() - 0.5) * 0.6;
+          dy += (Math.random() - 0.5) * 0.6;
+          r2 = dx * dx + dy * dy;
+          if (r2 < 0.01) continue;
+        }
+
+        const r  = Math.sqrt(r2);
+        const ux = dx / r;
+        const uy = dy / r;
+
+        /* ---------- ① 引力（始终） ---------- */
+        {
+          const Fg = K_G * a.mass * b.mass / (r2 + 400);
+          a.fx += Fg * ux;
+          a.fy += Fg * uy;
+          b.fx -= Fg * ux;
+          b.fy -= Fg * uy;
+        }
+
+        /* ---------- ② 电子-质子：量子壳层势 ---------- */
+        if (a.isElectron && b.type === "proton") {
+          applyShellForce(a, b, r, -ux, -uy, r2);
+          continue;
+        }
+        if (b.isElectron && a.type === "proton") {
+          applyShellForce(b, a, r, ux, uy, r2);
+          continue;
+        }
+
+        /* ---------- ③ 其余力（累积到 F） ---------- */
+        let F = 0;
+
+        // 电子-电子：库仑斥力 + 泡利排斥（同自旋）
+        if (a.isElectron && b.isElectron) {
+          F -= K_E / (r2 + SOFT * SOFT);
+          if (a.spin === b.spin) {
+            F -= K_PAULI * Math.exp(-r / L_PAULI);
+          }
+        }
+        // 质子-质子：库仑斥力
+        else if (a.type === "proton" && b.type === "proton") {
+          F -= K_E / (r2 + SOFT * SOFT);
+        }
+
+        // 核子-核子：强核力 / 异核斥力
+        if (a.nucleon && b.nucleon) {
+          if (a.nucleusId === b.nucleusId) {
+            /* 同核：强核力 */
+            if (r < RANGE) {
+              if (r < R0) {
+                F -= K_REPEL * (R0 - r) / R0;          // 近距离强排斥
+              } else {
+                F += K_STRONG * (RANGE - r) / (RANGE - R0); // 吸引
+              }
+            }
+          } else {
+            /* 异核：短程斥力（防止两个核直接合并） */
+            if (r < RANGE_CORE) {
+              F -= K_CORE_REPEL * (RANGE_CORE - r) / RANGE_CORE;
+            }
+          }
+        }
+
+        a.fx += F * ux;
+        a.fy += F * uy;
+        b.fx -= F * ux;
+        b.fy -= F * uy;
+      }
+    }
+
+    /* ---- 半隐式欧拉积分 ---- */
+    for (let i = 0; i < n; i++) {
+      const p = particles[i];
+
+      // 拖动中的粒子：额外强弹簧力拉向鼠标
+      if (p === dragTarget) {
+        const mdx = mouseX - p.x;
+        const mdy = mouseY - p.y;
+        p.vx += mdx * 0.35;
+        p.vy += mdy * 0.35;
+        p.vx *= 0.72;
+        p.vy *= 0.72;
+      }
+
+      p.vx += (p.fx / p.mass) * DT;
+      p.vy += (p.fy / p.mass) * DT;
+
+      p.vx *= 0.9998;
+      p.vy *= 0.9998;
+
+      p.x += p.vx * DT;
+      p.y += p.vy * DT;
+    }
+  }
+
+  /* ---- 边界反弹（拖动中的粒子不受限） ---- */
+  for (let i = 0; i < n; i++) {
+    const p = particles[i];
+    if (p === dragTarget) continue;
+    const m = p.radius + 2;
+    if (p.x < m)     { p.x = m;     p.vx = Math.abs(p.vx) * 0.55; }
+    if (p.x > W - m) { p.x = W - m; p.vx = -Math.abs(p.vx) * 0.55; }
+    if (p.y < m)     { p.y = m;     p.vy = Math.abs(p.vy) * 0.55; }
+    if (p.y > H - m) { p.y = H - m; p.vy = -Math.abs(p.vy) * 0.55; }
+  }
+
+  /* ---- 核融合检测：两个异核核子靠得极近时合并 ---- */
+  if (n < 320) {
+    for (let i = 0; i < n; i++) {
+      const a = particles[i];
+      if (!a.nucleon) continue;
+      for (let j = i + 1; j < n; j++) {
+        const b = particles[j];
+        if (!b.nucleon) continue;
+        if (a.nucleusId === b.nucleusId) continue;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        if (dx * dx + dy * dy < 144) { // < 12px
+          const oldId = b.nucleusId;
+          const newId = a.nucleusId;
+          for (let k = 0; k < n; k++) {
+            if (particles[k].nucleusId === oldId) {
+              particles[k].nucleusId = newId;
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/* ---- 电子-质子壳层势（莫尔斯 + 长程库仑） ---- */
+function applyShellForce(electron, proton, r, rx, ry, r2) {
+  const rs = shellRadius(electron.shell);
+
+  // 莫尔斯势：r < rs 排斥，r > rs 吸引
+  const ex = Math.exp(-MORSE_A * (r - rs));
+  let fShell = -2 * MORSE_D * MORSE_A * (1 - ex) * ex;  // >0 推开
+
+  // 长程库仑吸引（保证电子不会飘走）
+  fShell -= K_COUL_SHELL / (r2 + SOFT_SHELL * SOFT_SHELL);
+
+  electron.fx += fShell * rx;
+  electron.fy += fShell * ry;
+  proton.fx   -= fShell * rx;
+  proton.fy   -= fShell * ry;
+}
+
+/* ============================================================
+   渲染
+   ============================================================ */
+function render() {
+  ctx.fillStyle = running ? "rgba(7, 9, 16, 0.28)" : "#070910";
+  ctx.fillRect(0, 0, W, H);
+
+  const n = particles.length;
+
+  /* ---------- 强核力"键"（同核核子间） ---------- */
+  if (showBonds) {
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < n; i++) {
+      const a = particles[i];
+      if (!a.nucleon) continue;
+      for (let j = i + 1; j < n; j++) {
+        const b = particles[j];
+        if (!b.nucleon) continue;
+        if (a.nucleusId !== b.nucleusId) continue;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < RANGE * RANGE) {
+          const d = Math.sqrt(d2);
+          const alpha = 0.55 * (1 - d / RANGE);
+          ctx.strokeStyle = "rgba(80, 255, 190, " + alpha.toFixed(3) + ")";
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+      }
+    }
+  }
+
+  /* ---------- 化学键视觉：电子被两个核共享 ---------- */
+  for (let i = 0; i < n; i++) {
+    const e = particles[i];
+    if (!e.isElectron) continue;
+    const rs = shellRadius(e.shell);
+
+    // 找最近的两个质子
+    let p1 = null, d1 = 1e9;
+    let p2 = null, d2 = 1e9;
+    for (let j = 0; j < n; j++) {
+      const q = particles[j];
+      if (q.type !== "proton") continue;
+      const dd = Math.hypot(q.x - e.x, q.y - e.y);
+      if (dd < d1) {
+        d2 = d1; p2 = p1;
+        d1 = dd; p1 = q;
+      } else if (dd < d2) {
+        d2 = dd; p2 = q;
+      }
+    }
+
+    if (p1 && p2 && p1.nucleusId !== p2.nucleusId &&
+        d1 < rs * 1.65 && d2 < rs * 1.65) {
+      // 电子同时被两个不同核的质子共享 → 化学键
+      ctx.save();
+      ctx.strokeStyle = "rgba(110, 230, 255, 0.34)";
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+      ctx.restore();
+
+      // 电子额外光晕提示
+      ctx.save();
+      ctx.shadowColor = "#7df9ff";
+      ctx.shadowBlur = 24;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.radius + 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(140, 250, 255, 0.22)";
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  /* ---------- 粒子本体 ---------- */
+  for (let i = 0; i < n; i++) {
+    const p = particles[i];
+
+    // 外发光
+    ctx.save();
+    ctx.shadowColor = p.glow;
+    ctx.shadowBlur  = p.isElectron ? 18 : 15;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+    ctx.fillStyle = p.color;
+    ctx.fill();
+    ctx.restore();
+
+    // 高光
+    ctx.beginPath();
+    ctx.arc(p.x - p.radius * 0.32, p.y - p.radius * 0.32,
+            p.radius * 0.36, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
+    ctx.fill();
+
+    // 符号标记（核子）
+    if (!p.isElectron) {
+      ctx.fillStyle = "rgba(10, 14, 22, 0.78)";
+      ctx.font = "bold 9px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(p.label, p.x, p.y + 0.5);
+    }
+  }
+
+  /* ---------- 拖动中的粒子高亮 ---------- */
+  if (dragTarget) {
+    ctx.beginPath();
+    ctx.arc(dragTarget.x, dragTarget.y, dragTarget.radius + 7, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.65)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+}
+
+/* ============================================================
+   原子构造
+   ============================================================ */
+const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+
+function createAtom(cx, cy, numP, numN, numE) {
+  const nid = nextNucleusId++;
+  const total = numP + numN;
+
+  /* ---- 核子：黄金螺旋排布 ---- */
+  for (let i = 0; i < total; i++) {
+    const rr = 9 * Math.sqrt(i) + 1;
+    const th = i * GOLDEN;
+    const x = cx + rr * Math.cos(th);
+    const y = cy + rr * Math.sin(th);
+    const isP = i < numP;
+
+    const p = new Particle(isP ? "proton" : "neutron", x, y,
+                           (Math.random() - 0.5) * 0.6,
+                           (Math.random() - 0.5) * 0.6, nid);
+    particles.push(p);
+  }
+
+  /* ---- 电子：量子化壳层 ---- */
+  for (let i = 0; i < numE; i++) {
+    const shell = 1;                     // 简化：都放第一壳层
+    const rs = shellRadius(shell);
+    const ang = (i / Math.max(numE, 1)) * Math.PI * 2 + Math.random() * 0.5;
+
+    const x = cx + rs * Math.cos(ang);
+    const y = cy + rs * Math.sin(ang);
+
+    // 切向初速度，让电子有"绕核运动"感
+    const v = 1.2;
+    const dir = (i % 2 === 0) ? 1 : -1;
+
+    const e = new Particle("electron", x, y,
+                           -Math.sin(ang) * v * dir,
+                            Math.cos(ang) * v * dir);
+    e.shell = shell;
+    e.spin  = (i % 2 === 0) ? 1 : -1;   // 同一壳层自旋相反
+    particles.push(e);
+  }
+}
+
+/* ============================================================
+   重置场景
+   ============================================================ */
+function reset() {
+  particles = [];
+  nextNucleusId = 1;
+
+  const cx = W / 2;
+
+  // 氦-4（2质子 + 2中子 + 2电子）—— 左
+  //createAtom(cx - 42, H * 0.42, 2, 2, 2);
+
+  // 氘（1质子 + 1中子 + 1电子）—— 右
+  //createAtom(cx + 42, H * 0.42, 1, 1, 1);
+
+  // 氢（1质子 + 1电子）—— 下
+  //createAtom(cx, H * 0.78, 1, 0, 1);
+}
+
+/* ============================================================
+   添加单个粒子
+   ============================================================ */
+function addParticle(type) {
+  if (particles.length >= MAX_PARTICLES) return;
+
+  const x = 60 + Math.random() * (W - 120);
+  const y = 60 + Math.random() * (H - 120);
+
+  let vx = (Math.random() - 0.5) * 2;
+  let vy = (Math.random() - 0.5) * 2;
+
+  if (type === "electron") {
+    vx *= 2.2;
+    vy *= 2.2;
+  }
+
+  particles.push(new Particle(type, x, y, vx, vy));
+}
+
+/* ============================================================
+   HUD 更新
+   ============================================================ */
+let lastP = -1, lastN = -1, lastE = -1;
+const elP = document.getElementById("cnt-p");
+const elN = document.getElementById("cnt-n");
+const elE = document.getElementById("cnt-e");
+
+function updateHUD() {
+  let cp = 0, cn = 0, ce = 0;
+  for (let i = 0; i < particles.length; i++) {
+    const t = particles[i].type;
+    if (t === "proton") cp++;
+    else if (t === "neutron") cn++;
+    else ce++;
+  }
+  if (cp !== lastP) { elP.textContent = cp; lastP = cp; }
+  if (cn !== lastN) { elN.textContent = cn; lastN = cn; }
+  if (ce !== lastE) { elE.textContent = ce; lastE = ce; }
+}
+
+/* ============================================================
+   交互：拖拽 & 删除
+   ============================================================ */
+function getMouse(e) {
+  const rect = canvas.getBoundingClientRect();
+  return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+}
+
+canvas.addEventListener("pointerdown", (e) => {
+  const m = getMouse(e);
+
+  /* ---- 右键：删除 ---- */
+  if (e.button === 2) {
+    let best = -1, bestD = 20;
+    for (let i = 0; i < particles.length; i++) {
+      const d = Math.hypot(particles[i].x - m.x, particles[i].y - m.y);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    if (best >= 0) {
+      particles.splice(best, 1);
+      lastP = lastN = lastE = -1;
+    }
+    return;
+  }
+
+  /* ---- 左键：拖拽 ---- */
+  let best = null, bestD = 22;
+  for (const p of particles) {
+    const d = Math.hypot(p.x - m.x, p.y - m.y);
+    if (d < bestD) { bestD = d; best = p; }
+  }
+  if (best) {
+    dragTarget = best;
+    mouseX = m.x;
+    mouseY = m.y;
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+  }
+});
+
+canvas.addEventListener("pointermove", (e) => {
+  const m = getMouse(e);
+  mouseX = m.x;
+  mouseY = m.y;
+});
+
+canvas.addEventListener("pointerup", () => {
+  dragTarget = null;
+});
+
+canvas.addEventListener("pointercancel", () => {
+  dragTarget = null;
+});
+
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+/* ============================================================
+   主循环
+   ============================================================ */
+function loop() {
+  requestAnimationFrame(loop);
+
+  if (running) {
+    stepPhysics();
+    updateHUD();
+  }
+  render();
+}
+
+/* ============================================================
+   按钮事件
+   ============================================================ */
+document.getElementById("btn-p").addEventListener("click", () => addParticle("proton"));
+document.getElementById("btn-n").addEventListener("click", () => addParticle("neutron"));
+document.getElementById("btn-e").addEventListener("click", () => addParticle("electron"));
+
+document.getElementById("btn-reset").addEventListener("click", () => {
+  reset();
+  lastP = lastN = lastE = -1;
+  ctx.fillStyle = "#070910";
+  ctx.fillRect(0, 0, W, H);
+});
+
+const btnPause = document.getElementById("btn-pause");
+btnPause.addEventListener("click", () => {
+  running = !running;
+  btnPause.textContent = running ? "暂停" : "继续";
+  btnPause.classList.toggle("pause", running);
+});
+
+const btnBonds = document.getElementById("btn-bonds");
+btnBonds.addEventListener("click", () => {
+  showBonds = !showBonds;
+  btnBonds.textContent = "强核力：" + (showBonds ? "开" : "关");
+  btnBonds.classList.toggle("on", showBonds);
+});
+
+/* ============================================================
+   启动
+   ============================================================ */
+resize();
+window.addEventListener("resize", resize);
+
+reset();
+updateHUD();
+requestAnimationFrame(loop);
+
+})();
+</script>
+</body>
+</html>
