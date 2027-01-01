@@ -116,7 +116,7 @@
   <b>强核力</b> 核子间短程吸引（同核）<br>
   <b>异核斥力</b> 防止两个核直接合并<br>
   <b>壳层势</b> 电子被束缚在量子化半径上<br>
-  <b>泡利斥力</b> 同自旋电子短程强排斥<br>
+  <b>电子互斥</b> 短程强斥力，远处不干扰轨道<br>
   <b class="k">化学键</b> 电子同时被两个核共享时显示虚线<br>
   <b>操作</b> 左键拖动粒子 · 右键删除粒子
 </div>
@@ -149,33 +149,57 @@ function resize() {
 /* ============================================================
    物理常量
    ============================================================ */
-const K_E          = 1500;  // 库仑力常数（带软化）
+const K_E          = 1500;  // 质子-质子库仑斥力常数
 const SOFT         = 15;    // 库仑软化长度
 
-const K_STRONG     = 25;    // 同核强核力吸引强度
-const R0           = 18;    // 同核强核力平衡距离
-const RANGE        = 40;    // 同核强核力作用半径
-const K_REPEL      = 80;    // 同核强核力近距离斥力
+const K_STRONG     = 25;
+const R0           = 18;
+const RANGE        = 40;
+const K_REPEL      = 40;
 
-const RANGE_CORE   = 45;    // 异核斥力作用半径
-const K_CORE_REPEL = 4;     // 异核斥力强度（防止核直接合并）
+const RANGE_CORE   = 45;
+const K_CORE_REPEL = 4;
 
-const K_G          = 0.01;  // 引力常数（极小）
+const K_G          = 0.01;
 
 /* ---- 电子壳层 / 量子化 ---- */
-const SHELL_BASE   = 30;    // 第一壳层平衡半径（px）
-const MORSE_D      = 8;     // 莫尔斯势阱深度
-const MORSE_A      = 0.08;  // 莫尔斯势宽度
-const K_COUL_SHELL = 400;   // 电子-质子长程库仑吸引
-const SOFT_SHELL   = 30;    // 库仑软化
+const SHELL_BASE   = 30;
+const MORSE_D      = 12;    // 【修复】8 → 12：增强壳层回复力
+const MORSE_A      = 0.08;
+const K_COUL_SHELL = 400;
+const SOFT_SHELL   = 30;
 
-/* ---- 泡利排斥 ---- */
-const K_PAULI      = 40;    // 同自旋电子排斥强度
-const L_PAULI      = 8;     // 泡利排斥特征长度
+/* ---- 【修复】电子-电子短程斥力 ----
+   原代码：长程 1/r² 库仑，在轨道距离(≈30px)仍有力 → 把对方推出轨道。
+   改为短程指数衰减：远距离(~30px)几乎归零，仅近距离起作用。 */
+const K_EE_SHORT   = 20;    // 短程电子-电子斥力强度
+const L_EE         = 6;     // 短程衰减长度（越小越短程）
+
+/* ---- 【修复】泡利排斥改为更短程 ---- */
+const K_PAULI      = 30;    // 原 40 → 30
+const L_PAULI      = 5;     // 原 8 → 5（更短程）
+
+/* ---- 壳层势最大力保护（防止电子被拖到质子附近时数值爆炸）---- */
+const SHELL_F_MAX  = 25;
+
+/* ---- 融合门槛 ---- */
+const FUSION_DIST2    = 13 * 13;
+const FUSION_SPEED2   = 4 * 4;
+const FUSION_COOLDOWN = 40;
 
 const SUBSTEPS     = 2;
 const DT           = 0.5;
 const MAX_PARTICLES = 300;
+
+/* ============================================================
+   固定时间步长控制
+   ============================================================ */
+const FIXED_DT  = 1000 / 60;
+const MAX_FRAME = 250;
+const MAX_STEPS = 5;
+
+let acc   = 0;
+let lastT = performance.now();
 
 /* ============================================================
    粒子类型
@@ -206,17 +230,17 @@ class Particle {
     this.label    = t.label;
     this.nucleon  = t.nucleon;
     this.isElectron = (type === "electron");
+    this.fusionCooldown = 0;
 
     if (this.nucleon) {
       this.nucleusId = nucleusId || nextNucleusId++;
     } else {
-      this.shell = 1;                                  // 主量子数
-      this.spin  = Math.random() < 0.5 ? 1 : -1;       // 自旋 ±1
+      this.shell = 1;
+      this.spin  = Math.random() < 0.5 ? 1 : -1;
     }
   }
 }
 
-/* 壳层半径（量子化） */
 function shellRadius(shell) {
   return SHELL_BASE * Math.pow(shell, 1.1);
 }
@@ -232,7 +256,7 @@ let dragTarget = null;
 let mouseX = 0, mouseY = 0;
 
 /* ============================================================
-   物理步进
+   物理步进（固定 1/60 秒）
    ============================================================ */
 function stepPhysics() {
   const n = particles.length;
@@ -240,13 +264,11 @@ function stepPhysics() {
 
   for (let s = 0; s < SUBSTEPS; s++) {
 
-    /* ---- 清零受力 ---- */
     for (let i = 0; i < n; i++) {
       particles[i].fx = 0;
       particles[i].fy = 0;
     }
 
-    /* ---- 两两相互作用 ---- */
     for (let i = 0; i < n; i++) {
       const a = particles[i];
       for (let j = i + 1; j < n; j++) {
@@ -267,16 +289,14 @@ function stepPhysics() {
         const ux = dx / r;
         const uy = dy / r;
 
-        /* ---------- ① 引力（始终） ---------- */
+        /* ① 引力 */
         {
           const Fg = K_G * a.mass * b.mass / (r2 + 400);
-          a.fx += Fg * ux;
-          a.fy += Fg * uy;
-          b.fx -= Fg * ux;
-          b.fy -= Fg * uy;
+          a.fx += Fg * ux; a.fy += Fg * uy;
+          b.fx -= Fg * ux; b.fy -= Fg * uy;
         }
 
-        /* ---------- ② 电子-质子：量子壳层势 ---------- */
+        /* ② 电子-质子壳层势 */
         if (a.isElectron && b.type === "proton") {
           applyShellForce(a, b, r, -ux, -uy, r2);
           continue;
@@ -286,59 +306,58 @@ function stepPhysics() {
           continue;
         }
 
-        /* ---------- ③ 其余力（累积到 F） ---------- */
+        /* ③ 其余力 */
         let F = 0;
 
-        // 电子-电子：库仑斥力 + 泡利排斥（同自旋）
+        /* ---------- 【修复】电子-电子：短程指数斥力 ----------
+           原：F -= K_E / (r2 + SOFT*SOFT)  （长程 1/r²，30px 处仍有 1.33）
+           新：F -= K_EE_SHORT * exp(-r/L_EE)  （30px 处仅 0.13，不干扰轨道） */
         if (a.isElectron && b.isElectron) {
-          F -= K_E / (r2 + SOFT * SOFT);
+          F -= K_EE_SHORT * Math.exp(-r / L_EE);
+          // 泡利排斥（同自旋）：也改为更短程
           if (a.spin === b.spin) {
             F -= K_PAULI * Math.exp(-r / L_PAULI);
           }
         }
-        // 质子-质子：库仑斥力
+        /* 质子-质子：库仑斥力不变（长程合理） */
         else if (a.type === "proton" && b.type === "proton") {
           F -= K_E / (r2 + SOFT * SOFT);
         }
 
-        // 核子-核子：强核力 / 异核斥力
+        /* 核子-核子：强核力 */
         if (a.nucleon && b.nucleon) {
           if (a.nucleusId === b.nucleusId) {
-            /* 同核：强核力 */
             if (r < RANGE) {
               if (r < R0) {
-                F -= K_REPEL * (R0 - r) / R0;          // 近距离强排斥
+                const t = (R0 - r) / R0;
+                F -= K_REPEL * t * t;
               } else {
-                F += K_STRONG * (RANGE - r) / (RANGE - R0); // 吸引
+                const t = (r - R0) / (RANGE - R0);
+                F += K_STRONG * 4 * t * (1 - t);
               }
             }
           } else {
-            /* 异核：短程斥力（防止两个核直接合并） */
             if (r < RANGE_CORE) {
               F -= K_CORE_REPEL * (RANGE_CORE - r) / RANGE_CORE;
             }
           }
         }
 
-        a.fx += F * ux;
-        a.fy += F * uy;
-        b.fx -= F * ux;
-        b.fy -= F * uy;
+        a.fx += F * ux; a.fy += F * uy;
+        b.fx -= F * ux; b.fy -= F * uy;
       }
     }
 
-    /* ---- 半隐式欧拉积分 ---- */
     for (let i = 0; i < n; i++) {
       const p = particles[i];
 
-      // 拖动中的粒子：额外强弹簧力拉向鼠标
       if (p === dragTarget) {
         const mdx = mouseX - p.x;
         const mdy = mouseY - p.y;
-        p.vx += mdx * 0.35;
-        p.vy += mdy * 0.35;
-        p.vx *= 0.72;
-        p.vy *= 0.72;
+        p.vx += mdx * 0.18;
+        p.vy += mdy * 0.18;
+        p.vx *= 0.82;
+        p.vy *= 0.82;
       }
 
       p.vx += (p.fx / p.mass) * DT;
@@ -352,7 +371,7 @@ function stepPhysics() {
     }
   }
 
-  /* ---- 边界反弹（拖动中的粒子不受限） ---- */
+  /* 边界反弹 */
   for (let i = 0; i < n; i++) {
     const p = particles[i];
     if (p === dragTarget) continue;
@@ -363,37 +382,77 @@ function stepPhysics() {
     if (p.y > H - m) { p.y = H - m; p.vy = -Math.abs(p.vy) * 0.55; }
   }
 
-  /* ---- 核融合检测：两个异核核子靠得极近时合并 ---- */
-  if (n < 320) {
+  /* 融合检测 */
+  for (let i = 0; i < n; i++) {
+    if (particles[i].fusionCooldown > 0) particles[i].fusionCooldown--;
+  }
+
+  if (n >= 2) {
+    const pairs = [];
     for (let i = 0; i < n; i++) {
       const a = particles[i];
-      if (!a.nucleon) continue;
+      if (!a.nucleon || a.fusionCooldown > 0) continue;
       for (let j = i + 1; j < n; j++) {
         const b = particles[j];
-        if (!b.nucleon) continue;
+        if (!b.nucleon || b.fusionCooldown > 0) continue;
         if (a.nucleusId === b.nucleusId) continue;
+
         const dx = b.x - a.x, dy = b.y - a.y;
-        if (dx * dx + dy * dy < 144) { // < 12px
-          const oldId = b.nucleusId;
-          const newId = a.nucleusId;
-          for (let k = 0; k < n; k++) {
-            if (particles[k].nucleusId === oldId) {
-              particles[k].nucleusId = newId;
-            }
-          }
+        const d2 = dx * dx + dy * dy;
+        if (d2 > FUSION_DIST2) continue;
+
+        const dvx = b.vx - a.vx;
+        const dvy = b.vy - a.vy;
+        if (dvx * dvx + dvy * dvy < FUSION_SPEED2) continue;
+
+        pairs.push([a, b, d2]);
+      }
+    }
+
+    pairs.sort((p, q) => p[2] - q[2]);
+    const fused = new Set();
+
+    for (const [a, b] of pairs) {
+      if (fused.has(a) || fused.has(b)) continue;
+
+      const oldId = b.nucleusId;
+      const newId = a.nucleusId;
+
+      let totalM = 0, sumVx = 0, sumVy = 0;
+      for (let k = 0; k < n; k++) {
+        const p = particles[k];
+        if (p.nucleusId === oldId || p.nucleusId === newId) {
+          totalM += p.mass;
+          sumVx += p.vx * p.mass;
+          sumVy += p.vy * p.mass;
+        }
+      }
+      const vxAvg = sumVx / totalM;
+      const vyAvg = sumVy / totalM;
+
+      for (let k = 0; k < n; k++) {
+        const p = particles[k];
+        if (p.nucleusId === oldId || p.nucleusId === newId) {
+          p.nucleusId      = newId;
+          p.fusionCooldown = FUSION_COOLDOWN;
+          p.vx = vxAvg;
+          p.vy = vyAvg;
+          fused.add(p);
         }
       }
     }
   }
 }
 
-/* ---- 电子-质子壳层势（莫尔斯 + 长程库仑） ---- */
+/* ---- 电子-质子壳层势（莫尔斯 + 长程库仑）---- */
 function applyShellForce(electron, proton, r, rx, ry, r2) {
   const rs = shellRadius(electron.shell);
-
-  // 莫尔斯势：r < rs 排斥，r > rs 吸引
   const ex = Math.exp(-MORSE_A * (r - rs));
-  let fShell = -2 * MORSE_D * MORSE_A * (1 - ex) * ex;  // >0 推开
+
+  /* 【修复】加入最大力保护，防止电子被拖到质子附近时数值爆炸 */
+  let fShell = -2 * MORSE_D * MORSE_A * (1 - ex) * ex;
+  if (fShell >  SHELL_F_MAX) fShell =  SHELL_F_MAX;
+  if (fShell < -SHELL_F_MAX) fShell = -SHELL_F_MAX;
 
   // 长程库仑吸引（保证电子不会飘走）
   fShell -= K_COUL_SHELL / (r2 + SOFT_SHELL * SOFT_SHELL);
@@ -413,7 +472,6 @@ function render() {
 
   const n = particles.length;
 
-  /* ---------- 强核力"键"（同核核子间） ---------- */
   if (showBonds) {
     ctx.lineWidth = 1.4;
     for (let i = 0; i < n; i++) {
@@ -438,13 +496,11 @@ function render() {
     }
   }
 
-  /* ---------- 化学键视觉：电子被两个核共享 ---------- */
   for (let i = 0; i < n; i++) {
     const e = particles[i];
     if (!e.isElectron) continue;
     const rs = shellRadius(e.shell);
 
-    // 找最近的两个质子
     let p1 = null, d1 = 1e9;
     let p2 = null, d2 = 1e9;
     for (let j = 0; j < n; j++) {
@@ -461,7 +517,6 @@ function render() {
 
     if (p1 && p2 && p1.nucleusId !== p2.nucleusId &&
         d1 < rs * 1.65 && d2 < rs * 1.65) {
-      // 电子同时被两个不同核的质子共享 → 化学键
       ctx.save();
       ctx.strokeStyle = "rgba(110, 230, 255, 0.34)";
       ctx.lineWidth = 2.2;
@@ -472,7 +527,6 @@ function render() {
       ctx.stroke();
       ctx.restore();
 
-      // 电子额外光晕提示
       ctx.save();
       ctx.shadowColor = "#7df9ff";
       ctx.shadowBlur = 24;
@@ -484,11 +538,9 @@ function render() {
     }
   }
 
-  /* ---------- 粒子本体 ---------- */
   for (let i = 0; i < n; i++) {
     const p = particles[i];
 
-    // 外发光
     ctx.save();
     ctx.shadowColor = p.glow;
     ctx.shadowBlur  = p.isElectron ? 18 : 15;
@@ -498,14 +550,12 @@ function render() {
     ctx.fill();
     ctx.restore();
 
-    // 高光
     ctx.beginPath();
     ctx.arc(p.x - p.radius * 0.32, p.y - p.radius * 0.32,
             p.radius * 0.36, 0, Math.PI * 2);
     ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
     ctx.fill();
 
-    // 符号标记（核子）
     if (!p.isElectron) {
       ctx.fillStyle = "rgba(10, 14, 22, 0.78)";
       ctx.font = "bold 9px system-ui, sans-serif";
@@ -515,13 +565,16 @@ function render() {
     }
   }
 
-  /* ---------- 拖动中的粒子高亮 ---------- */
   if (dragTarget) {
-    ctx.beginPath();
-    ctx.arc(dragTarget.x, dragTarget.y, dragTarget.radius + 7, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.65)";
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    if (particles.indexOf(dragTarget) !== -1) {
+      ctx.beginPath();
+      ctx.arc(dragTarget.x, dragTarget.y, dragTarget.radius + 7, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.65)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    } else {
+      dragTarget = null;
+    }
   }
 }
 
@@ -534,9 +587,8 @@ function createAtom(cx, cy, numP, numN, numE) {
   const nid = nextNucleusId++;
   const total = numP + numN;
 
-  /* ---- 核子：黄金螺旋排布 ---- */
   for (let i = 0; i < total; i++) {
-    const rr = 9 * Math.sqrt(i) + 1;
+    const rr = 12 * Math.sqrt(i) + 1;
     const th = i * GOLDEN;
     const x = cx + rr * Math.cos(th);
     const y = cy + rr * Math.sin(th);
@@ -548,16 +600,14 @@ function createAtom(cx, cy, numP, numN, numE) {
     particles.push(p);
   }
 
-  /* ---- 电子：量子化壳层 ---- */
   for (let i = 0; i < numE; i++) {
-    const shell = 1;                     // 简化：都放第一壳层
+    const shell = 1;
     const rs = shellRadius(shell);
     const ang = (i / Math.max(numE, 1)) * Math.PI * 2 + Math.random() * 0.5;
 
     const x = cx + rs * Math.cos(ang);
     const y = cy + rs * Math.sin(ang);
 
-    // 切向初速度，让电子有"绕核运动"感
     const v = 1.2;
     const dir = (i % 2 === 0) ? 1 : -1;
 
@@ -565,33 +615,21 @@ function createAtom(cx, cy, numP, numN, numE) {
                            -Math.sin(ang) * v * dir,
                             Math.cos(ang) * v * dir);
     e.shell = shell;
-    e.spin  = (i % 2 === 0) ? 1 : -1;   // 同一壳层自旋相反
+    e.spin  = (i % 2 === 0) ? 1 : -1;
     particles.push(e);
   }
 }
 
-/* ============================================================
-   重置场景
-   ============================================================ */
 function reset() {
   particles = [];
+  dragTarget = null;
   nextNucleusId = 1;
 
-  const cx = W / 2;
-
-  // 氦-4（2质子 + 2中子 + 2电子）—— 左
-  //createAtom(cx - 42, H * 0.42, 2, 2, 2);
-
-  // 氘（1质子 + 1中子 + 1电子）—— 右
-  //createAtom(cx + 42, H * 0.42, 1, 1, 1);
-
-  // 氢（1质子 + 1电子）—— 下
-  //createAtom(cx, H * 0.78, 1, 0, 1);
+  createAtom(W * 0.28, H * 0.38, 2, 2, 2);
+  createAtom(W * 0.72, H * 0.38, 1, 1, 1);
+  createAtom(W * 0.50, H * 0.75, 1, 0, 1);
 }
 
-/* ============================================================
-   添加单个粒子
-   ============================================================ */
 function addParticle(type) {
   if (particles.length >= MAX_PARTICLES) return;
 
@@ -641,7 +679,6 @@ function getMouse(e) {
 canvas.addEventListener("pointerdown", (e) => {
   const m = getMouse(e);
 
-  /* ---- 右键：删除 ---- */
   if (e.button === 2) {
     let best = -1, bestD = 20;
     for (let i = 0; i < particles.length; i++) {
@@ -649,13 +686,16 @@ canvas.addEventListener("pointerdown", (e) => {
       if (d < bestD) { bestD = d; best = i; }
     }
     if (best >= 0) {
+      if (particles[best] === dragTarget) dragTarget = null;
       particles.splice(best, 1);
       lastP = lastN = lastE = -1;
+      updateHUD();
     }
     return;
   }
 
-  /* ---- 左键：拖拽 ---- */
+  if (e.button !== 0) return;
+
   let best = null, bestD = 22;
   for (const p of particles) {
     const d = Math.hypot(p.x - m.x, p.y - m.y);
@@ -675,41 +715,79 @@ canvas.addEventListener("pointermove", (e) => {
   mouseY = m.y;
 });
 
-canvas.addEventListener("pointerup", () => {
+function endDrag(e) {
   dragTarget = null;
-});
+  if (e && e.pointerId !== undefined) {
+    try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+  }
+}
 
-canvas.addEventListener("pointercancel", () => {
-  dragTarget = null;
-});
-
+canvas.addEventListener("pointerup", endDrag);
+canvas.addEventListener("pointercancel", endDrag);
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
 /* ============================================================
-   主循环
+   主循环 —— 固定时间步长
    ============================================================ */
-function loop() {
+function loop(now) {
   requestAnimationFrame(loop);
 
+  let frameMs = now - lastT;
+  lastT = now;
+
+  if (frameMs < 0) frameMs = 0;
+  if (frameMs > MAX_FRAME) frameMs = MAX_FRAME;
+
   if (running) {
-    stepPhysics();
-    updateHUD();
+    acc += frameMs;
+
+    let steps = 0;
+    while (acc >= FIXED_DT && steps < MAX_STEPS) {
+      stepPhysics();
+      acc -= FIXED_DT;
+      steps++;
+    }
+
+    if (steps === MAX_STEPS && acc > FIXED_DT) {
+      acc = acc % FIXED_DT;
+    }
+  } else {
+    acc = 0;
   }
+
+  if (!running && dragTarget) {
+    const dx = mouseX - dragTarget.x;
+    const dy = mouseY - dragTarget.y;
+    dragTarget.x += dx * 0.35;
+    dragTarget.y += dy * 0.35;
+    dragTarget.vx = 0;
+    dragTarget.vy = 0;
+  }
+
+  updateHUD();
   render();
 }
 
 /* ============================================================
    按钮事件
    ============================================================ */
-document.getElementById("btn-p").addEventListener("click", () => addParticle("proton"));
-document.getElementById("btn-n").addEventListener("click", () => addParticle("neutron"));
-document.getElementById("btn-e").addEventListener("click", () => addParticle("electron"));
+document.getElementById("btn-p").addEventListener("click", () => {
+  addParticle("proton");
+  updateHUD();
+});
+document.getElementById("btn-n").addEventListener("click", () => {
+  addParticle("neutron");
+  updateHUD();
+});
+document.getElementById("btn-e").addEventListener("click", () => {
+  addParticle("electron");
+  updateHUD();
+});
 
 document.getElementById("btn-reset").addEventListener("click", () => {
   reset();
   lastP = lastN = lastE = -1;
-  ctx.fillStyle = "#070910";
-  ctx.fillRect(0, 0, W, H);
+  updateHUD();
 });
 
 const btnPause = document.getElementById("btn-pause");
@@ -717,6 +795,11 @@ btnPause.addEventListener("click", () => {
   running = !running;
   btnPause.textContent = running ? "暂停" : "继续";
   btnPause.classList.toggle("pause", running);
+
+  if (running) {
+    lastT = performance.now();
+    acc = 0;
+  }
 });
 
 const btnBonds = document.getElementById("btn-bonds");
@@ -724,6 +807,15 @@ btnBonds.addEventListener("click", () => {
   showBonds = !showBonds;
   btnBonds.textContent = "强核力：" + (showBonds ? "开" : "关");
   btnBonds.classList.toggle("on", showBonds);
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    acc = 0;
+  } else {
+    lastT = performance.now();
+    acc = 0;
+  }
 });
 
 /* ============================================================
