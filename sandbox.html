@@ -1,0 +1,948 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>粉末沙盒 · Powder Sandbox</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    height: 100%;
+    background: #08080c;
+    color: #c8c8d4;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    overflow: hidden;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  #app {
+    display: flex;
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  /* ---------- 画布区 ---------- */
+  #stage {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background: #0e0e14;
+    min-width: 0;
+  }
+
+  #canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    cursor: crosshair;
+    touch-action: none;
+  }
+
+  #hint {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    padding: 10px 20px;
+    border-radius: 999px;
+    background: rgba(20, 20, 30, .8);
+    border: 1px solid #2a2a3a;
+    color: #8a8a9c;
+    font-size: 14px;
+    letter-spacing: .5px;
+    pointer-events: none;
+    transition: opacity .5s;
+  }
+  #hint.hide { opacity: 0; }
+
+  /* ---------- 侧边栏 ---------- */
+  #panel {
+    width: 208px;
+    flex: 0 0 auto;
+    background: #12121a;
+    border-left: 1px solid #1e1e2a;
+    padding: 14px 12px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .section h3 {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 1.6px;
+    text-transform: uppercase;
+    color: #5a5a70;
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .el-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .el-btn {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 8px;
+    border-radius: 8px;
+    border: 1px solid #22222e;
+    background: #181820;
+    color: #b4b4c4;
+    font-size: 12px;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background .15s, border-color .15s, color .15s;
+    text-align: left;
+    min-width: 0;
+  }
+  .el-btn:hover { background: #20202b; border-color: #303040; }
+  .el-btn.active {
+    background: #232338;
+    border-color: #5b6cff;
+    color: #fff;
+    box-shadow: inset 0 0 0 1px #5b6cff;
+  }
+
+  .dot {
+    width: 13px; height: 13px;
+    border-radius: 4px;
+    flex: 0 0 auto;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.12);
+  }
+
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    flex: 1;
+    height: 4px;
+    border-radius: 2px;
+    background: #26263a;
+    outline: none;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 15px; height: 15px;
+    border-radius: 50%;
+    background: #5b6cff;
+    cursor: pointer;
+    border: 2px solid #12121a;
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 15px; height: 15px;
+    border-radius: 50%;
+    background: #5b6cff;
+    cursor: pointer;
+    border: 2px solid #12121a;
+  }
+
+  .btn-row { display: flex; gap: 8px; }
+
+  .btn {
+    flex: 1;
+    padding: 9px 6px;
+    border-radius: 8px;
+    border: 1px solid #26263a;
+    background: #181820;
+    color: #b4b4c4;
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background .15s, border-color .15s, color .15s;
+  }
+  .btn:hover { background: #20202b; border-color: #34344a; }
+  .btn:active { transform: scale(.97); }
+  .btn.on { background: #232338; border-color: #5b6cff; color: #fff; }
+
+  .stat {
+    font-size: 12px;
+    color: #5a5a70;
+    display: flex;
+    justify-content: space-between;
+  }
+  .stat b { color: #9a9ab0; font-weight: 500; font-variant-numeric: tabular-nums; }
+
+  /* ---------- 移动端 ---------- */
+  @media (max-width: 760px) {
+    #app { flex-direction: column; }
+    #stage { min-height: 0; }
+    #panel {
+      width: 100%;
+      border-left: none;
+      border-top: 1px solid #1e1e2a;
+      padding: 10px;
+      max-height: 46vh;
+      gap: 12px;
+    }
+    .el-grid { grid-template-columns: repeat(4, 1fr); }
+    .el-btn { padding: 6px; font-size: 11px; gap: 5px; justify-content: center; }
+    .el-btn span:last-child { display: none; }
+    .el-btn .dot { width: 18px; height: 18px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="app">
+  <div id="stage">
+    <canvas id="canvas"></canvas>
+    <div id="hint">按住并拖动来绘制</div>
+  </div>
+
+  <aside id="panel">
+    <div class="section">
+      <h3>元素</h3>
+      <div class="el-grid" id="elGrid"></div>
+    </div>
+
+    <div class="section">
+      <h3>笔刷半径 <span id="brushVal">4</span></h3>
+      <div class="slider-row">
+        <input type="range" id="brush" min="1" max="24" value="4">
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="btn-row">
+        <button class="btn" id="pauseBtn">暂停</button>
+        <button class="btn" id="clearBtn">清空</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="stat"><span>粒子数</span><b id="countEl">0</b></div>
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+'use strict';
+
+/* ============================================================
+   元素定义
+   ============================================================ */
+const EMPTY = 0, SAND = 1, WATER = 2, STONE = 3, WOOD = 4,
+      FIRE = 5, SMOKE = 6, STEAM = 7, OIL = 8, ACID = 9,
+      LAVA = 10, ICE = 11, PLANT = 12, GUNPOWDER = 13, ASH = 14;
+const NTYPES = 15;
+
+const DENSITY = new Float32Array(NTYPES);   // 密度：决定沉浮
+const MOVABLE = new Uint8Array(NTYPES);     // 是否可被交换/推动
+const SPAWN   = new Float32Array(NTYPES);   // 绘制时填充概率
+
+function def(t, dens, mov, spawn) {
+  DENSITY[t] = dens;
+  MOVABLE[t] = mov ? 1 : 0;
+  SPAWN[t]   = spawn;
+}
+def(EMPTY,     0,    0, 1.00);
+def(SAND,      2.0,  1, 0.90);
+def(WATER,     1.0,  1, 0.85);
+def(STONE,     99,   0, 1.00);
+def(WOOD,      99,   0, 1.00);
+def(FIRE,      0.02, 1, 0.75);
+def(SMOKE,     0.02, 1, 0.50);
+def(STEAM,     0.02, 1, 0.55);
+def(OIL,       0.6,  1, 0.85);
+def(ACID,      1.05, 1, 0.80);
+def(LAVA,      1.9,  1, 0.90);
+def(ICE,       99,   0, 1.00);
+def(PLANT,     99,   0, 0.70);
+def(GUNPOWDER, 1.7,  1, 0.90);
+def(ASH,       1.4,  1, 0.80);
+
+/* ============================================================
+   画布与网格
+   ============================================================ */
+const stage   = document.getElementById('stage');
+const canvas  = document.getElementById('canvas');
+const ctx     = canvas.getContext('2d', { alpha: false });
+const hintEl  = document.getElementById('hint');
+const countEl = document.getElementById('countEl');
+
+let W = 0, H = 0, N = 0;
+let type = null, life = null, data = null, moved = null;
+let imgData = null, buf = null;
+let frame = 0;
+
+const CELL_PX = 5;   // 每个模拟格子对应的屏幕像素（近似）
+
+function resize() {
+  const rect = stage.getBoundingClientRect();
+  const rw = Math.max(40, rect.width);
+  const rh = Math.max(40, rect.height);
+
+  const cw = Math.max(60, Math.round(rw / CELL_PX));
+  const ch = Math.max(40, Math.round(rh / CELL_PX));
+  if (cw === W && ch === H) return;
+
+  const oldW = W, oldH = H;
+  const oldType = type, oldLife = life, oldData = data;
+
+  W = cw; H = ch; N = W * H;
+  type  = new Uint8Array(N);
+  life  = new Uint8Array(N);
+  data  = new Uint8Array(N);
+  moved = new Uint8Array(N);
+
+  // 每格一个随机种子，用于颜色微差
+  for (let i = 0; i < N; i++) data[i] = (Math.random() * 256) | 0;
+
+  // 迁移旧内容（尽量不丢失作品）
+  if (oldType) {
+    const mw = Math.min(oldW, W), mh = Math.min(oldH, H);
+    for (let y = 0; y < mh; y++) {
+      const so = y * oldW, dst = y * W;
+      for (let x = 0; x < mw; x++) {
+        type[dst + x] = oldType[so + x];
+        life[dst + x] = oldLife[so + x];
+        data[dst + x] = oldData[so + x];
+      }
+    }
+  }
+
+  canvas.width  = W;
+  canvas.height = H;
+  imgData = ctx.createImageData(W, H);
+  buf = imgData.data;
+}
+
+/* ============================================================
+   基础操作
+   ============================================================ */
+
+/** 尝试把 (x,y) 的粒子移动到 (nx,ny)。返回是否成功 */
+function tryMove(x, y, nx, ny) {
+  if (nx < 0 || nx >= W || ny < 0 || ny >= H) return false;
+  const i = y * W + x;
+  const j = ny * W + nx;
+  const ta = type[i];
+  if (ta === EMPTY) return false;
+  const tb = type[j];
+
+  if (tb === EMPTY) {
+    type[j] = ta; life[j] = life[i]; data[j] = data[i];
+    type[i] = EMPTY; life[i] = 0;
+    moved[j] = 1;
+    return true;
+  }
+  // 密度大的沉、密度小的浮
+  if (MOVABLE[tb] && DENSITY[tb] < DENSITY[ta]) {
+    const tt = type[j], tl = life[j], td = data[j];
+    type[j] = ta; life[j] = life[i]; data[j] = data[i];
+    type[i] = tt; life[i] = tl; data[i] = td;
+    moved[j] = 1;
+    return true;
+  }
+  return false;
+}
+
+/** 粉末：下落 + 斜向滑落 */
+function updatePowder(x, y) {
+  if (tryMove(x, y, x, y + 1)) return;
+  const dir = Math.random() < 0.5 ? 1 : -1;
+  if (tryMove(x, y, x + dir, y + 1)) return;
+  if (tryMove(x, y, x - dir, y + 1)) return;
+}
+
+/** 液体：下落 + 侧向扩散 */
+function updateLiquid(x, y, spread) {
+  if (tryMove(x, y, x, y + 1)) return;
+  const dir = Math.random() < 0.5 ? 1 : -1;
+  if (tryMove(x, y, x + dir, y + 1)) return;
+  if (tryMove(x, y, x - dir, y + 1)) return;
+  for (let k = 0; k < spread; k++) {
+    const d = Math.random() < 0.5 ? 1 : -1;
+    if (tryMove(x, y, x + d, y)) return;
+  }
+}
+
+/** 气体：上升 + 消散 */
+function updateGas(x, y, i) {
+  const t = type[i];
+  let l = life[i];
+
+  if (t === STEAM) {
+    if (l <= 1) { type[i] = WATER; life[i] = 0; return; }
+    life[i] = l - 1;
+  } else {
+    if (l <= 1) { type[i] = EMPTY; life[i] = 0; return; }
+    life[i] = l - 1;
+  }
+
+  if (Math.random() < 0.9) {
+    const dir = Math.random() < 0.5 ? 1 : -1;
+    if (tryMove(x, y, x, y - 1)) return;
+    if (tryMove(x, y, x + dir, y - 1)) return;
+    if (tryMove(x, y, x + dir, y)) return;
+  }
+}
+
+/** 爆炸 */
+function explode(cx, cy, radius) {
+  const r2 = radius * radius;
+  for (let y = cy - radius; y <= cy + radius; y++) {
+    if (y < 0 || y >= H) continue;
+    for (let x = cx - radius; x <= cx + radius; x++) {
+      if (x < 0 || x >= W) continue;
+      const dx = x - cx, dy = y - cy;
+      if (dx * dx + dy * dy > r2) continue;
+      const j = y * W + x;
+      const tt = type[j];
+      if (tt === EMPTY) {
+        if (Math.random() < 0.75) { type[j] = FIRE; life[j] = 100 + Math.random() * 120; }
+      } else if (tt === GUNPOWDER) {
+        if (Math.random() < 0.6) { type[j] = FIRE; life[j] = 180; }
+      } else if (tt === WOOD || tt === OIL || tt === PLANT) {
+        type[j] = FIRE; life[j] = 150 + Math.random() * 80;
+      } else if (tt === WATER) {
+        if (Math.random() < 0.5) { type[j] = STEAM; life[j] = 180; }
+      } else if (tt === ICE) {
+        type[j] = WATER;
+      }
+    }
+  }
+}
+
+/** 火 */
+function updateFire(x, y, i) {
+  const l = life[i];
+  if (l <= 2) {
+    if (Math.random() < 0.45) { type[i] = SMOKE; life[i] = 120; }
+    else { type[i] = EMPTY; life[i] = 0; }
+    return;
+  }
+  life[i] = l - 3 - ((Math.random() * 4) | 0);
+
+  // 与邻居相互作用
+  const dirs = [[0, -1], [0, 1], [1, 0], [-1, 0]];
+  for (let k = 0; k < 4; k++) {
+    const nx = x + dirs[k][0], ny = y + dirs[k][1];
+    if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
+    const j = ny * W + nx;
+    const tt = type[j];
+
+    if (tt === WATER) {
+      // 被水浇灭
+      if (Math.random() < 0.85) { type[i] = STEAM; life[i] = 200; return; }
+    } else if (tt === WOOD) {
+      if (Math.random() < 0.07) { type[j] = FIRE; life[j] = 160; }
+    } else if (tt === OIL) {
+      if (Math.random() < 0.45) { type[j] = FIRE; life[j] = 190; }
+    } else if (tt === PLANT) {
+      if (Math.random() < 0.18) { type[j] = FIRE; life[j] = 120; }
+    } else if (tt === GUNPOWDER) {
+      explode(nx, ny, 5);
+      type[i] = EMPTY; life[i] = 0;
+      return;
+    }
+  }
+
+  // 火焰上升
+  if (Math.random() < 0.75) {
+    const dir = Math.random() < 0.5 ? 1 : -1;
+    if (tryMove(x, y, x, y - 1)) return;
+    if (tryMove(x, y, x + dir, y - 1)) return;
+  }
+}
+
+/** 酸 */
+function updateAcid(x, y, i) {
+  const dirs = [[0, 1], [0, -1], [1, 0], [-1, 0]];
+  const d = dirs[(Math.random() * 4) | 0];
+  const nx = x + d[0], ny = y + d[1];
+
+  if (nx >= 0 && nx < W && ny >= 0 && ny < H) {
+    const j = ny * W + nx;
+    const tt = type[j];
+    const immune = (tt === EMPTY || tt === ACID || tt === WATER ||
+                    tt === SMOKE || tt === STEAM || tt === FIRE || tt === ASH);
+    if (!immune && Math.random() < 0.28) {
+      // 溶解目标
+      if (tt === GUNPOWDER) { explode(nx, ny, 4); }
+      type[j] = (Math.random() < 0.35) ? SMOKE : EMPTY;
+      life[j] = 90;
+      // 酸自身有概率被消耗
+      if (Math.random() < 0.35) { type[i] = EMPTY; life[i] = 0; return; }
+    }
+  }
+  updateLiquid(x, y, 2);
+}
+
+/** 熔岩 */
+function updateLava(x, y, i) {
+  const dirs = [[0, 1], [0, -1], [1, 0], [-1, 0]];
+  for (let k = 0; k < 4; k++) {
+    const nx = x + dirs[k][0], ny = y + dirs[k][1];
+    if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
+    const j = ny * W + nx;
+    const tt = type[j];
+
+    if (tt === WATER) {
+      type[j] = STEAM; life[j] = 220;
+      type[i] = STONE; life[i] = 0;
+      return;
+    }
+    if (tt === ICE) { type[j] = WATER; continue; }
+    if (tt === WOOD || tt === OIL || tt === PLANT) {
+      if (Math.random() < 0.35) { type[j] = FIRE; life[j] = 190; }
+    } else if (tt === GUNPOWDER) {
+      explode(nx, ny, 5);
+      type[i] = STONE; life[i] = 0;
+      return;
+    }
+  }
+
+  // 熔岩很粘稠，移动缓慢
+  if (Math.random() < 0.35) updateLiquid(x, y, 2);
+}
+
+/** 火药 */
+function updateGunpowder(x, y, i) {
+  const dirs = [[0, -1], [0, 1], [1, 0], [-1, 0]];
+  for (let k = 0; k < 4; k++) {
+    const nx = x + dirs[k][0], ny = y + dirs[k][1];
+    if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
+    const tt = type[ny * W + nx];
+    if (tt === FIRE || tt === LAVA) {
+      explode(x, y, 6);
+      type[i] = EMPTY; life[i] = 0;
+      return;
+    }
+  }
+  updatePowder(x, y);
+}
+
+/** 冰 */
+function updateIce(x, y, i) {
+  const dirs = [[0, -1], [0, 1], [1, 0], [-1, 0]];
+  for (let k = 0; k < 4; k++) {
+    const nx = x + dirs[k][0], ny = y + dirs[k][1];
+    if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
+    const tt = type[ny * W + nx];
+    if (tt === FIRE || tt === LAVA) {
+      if (Math.random() < 0.12) { type[i] = WATER; life[i] = 0; return; }
+    }
+  }
+  // 缓慢冻结邻近的水
+  if (Math.random() < 0.008) {
+    const dx = ((Math.random() * 3) | 0) - 1;
+    const dy = ((Math.random() * 3) | 0) - 1;
+    const nx = x + dx, ny = y + dy;
+    if (nx >= 0 && nx < W && ny >= 0 && ny < H && type[ny * W + nx] === WATER) {
+      type[ny * W + nx] = ICE;
+      life[ny * W + nx] = 0;
+    }
+  }
+}
+
+/** 植物：吸水生长 */
+function updatePlant(x, y, i) {
+  if (Math.random() < 0.05) {
+    const dx = ((Math.random() * 3) | 0) - 1;
+    const dy = ((Math.random() * 3) | 0) - 1;
+    const nx = x + dx, ny = y + dy;
+    if (nx >= 0 && nx < W && ny >= 0 && ny < H) {
+      const j = ny * W + nx;
+      if (type[j] === WATER) {
+        type[j] = PLANT;
+        life[j] = 0;
+        data[j] = (Math.random() * 256) | 0;
+      }
+    }
+  }
+}
+
+/* ============================================================
+   主更新
+   ============================================================ */
+function updateCell(x, y) {
+  const i = y * W + x;
+  const t = type[i];
+  if (t === EMPTY || moved[i]) return;
+
+  switch (t) {
+    case SAND:
+    case ASH:
+      updatePowder(x, y);
+      break;
+    case GUNPOWDER:
+      updateGunpowder(x, y, i);
+      break;
+    case WATER:
+      updateLiquid(x, y, 3);
+      break;
+    case OIL:
+      updateLiquid(x, y, 2);
+      break;
+    case ACID:
+      updateAcid(x, y, i);
+      break;
+    case LAVA:
+      updateLava(x, y, i);
+      break;
+    case FIRE:
+      updateFire(x, y, i);
+      break;
+    case SMOKE:
+    case STEAM:
+      updateGas(x, y, i);
+      break;
+    case ICE:
+      updateIce(x, y, i);
+      break;
+    case PLANT:
+      updatePlant(x, y, i);
+      break;
+    default:
+      break; // STONE / WOOD 静止
+  }
+}
+
+function step() {
+  moved.fill(0);
+  const flip = (frame & 1) === 0;
+
+  for (let y = H - 1; y >= 0; y--) {
+    if (flip) {
+      for (let x = 0; x < W; x++) updateCell(x, y);
+    } else {
+      for (let x = W - 1; x >= 0; x--) updateCell(x, y);
+    }
+  }
+  frame++;
+}
+
+/* ============================================================
+   渲染
+   ============================================================ */
+function render() {
+  for (let i = 0; i < N; i++) {
+    const t = type[i];
+    const v = data[i];
+    let r = 14, g = 14, b = 20;
+
+    switch (t) {
+      case SAND: {
+        const s = (v - 128) * 0.15;
+        r = 216 + s; g = 180 + s; b = 112 + s * 0.6; break;
+      }
+      case WATER: {
+        const s = (v - 128) * 0.12;
+        r = 46 + s; g = 116 + s; b = 214 + s; break;
+      }
+      case STONE: {
+        const s = (v - 128) * 0.2;
+        r = 122 + s; g = 122 + s; b = 130 + s; break;
+      }
+      case WOOD: {
+        const s = (v - 128) * 0.18;
+        r = 140 + s; g = 92 + s * 0.8; b = 48 + s * 0.5; break;
+      }
+      case FIRE: {
+        const h = life[i] / 255;
+        r = 255; g = 55 + h * 200; b = 15 + h * 90; break;
+      }
+      case SMOKE: {
+        const h = life[i] / 255;
+        r = 14 + 86 * h; g = 14 + 86 * h; b = 20 + 88 * h; break;
+      }
+      case STEAM: {
+        const h = life[i] / 255;
+        r = 14 + 196 * h; g = 14 + 202 * h; b = 20 + 208 * h; break;
+      }
+      case OIL: {
+        const s = (v - 128) * 0.1;
+        r = 72 + s; g = 54 + s * 0.8; b = 34 + s * 0.5; break;
+      }
+      case ACID: {
+        const s = (v - 128) * 0.15;
+        r = 150 + s; g = 220 + s; b = 60 + s; break;
+      }
+      case LAVA: {
+        const s = v / 255;
+        r = 245 + s * 10; g = 85 + s * 70; b = 18 + s * 22; break;
+      }
+      case ICE: {
+        const s = (v - 128) * 0.1;
+        r = 170 + s; g = 220 + s; b = 255; break;
+      }
+      case PLANT: {
+        const s = (v - 128) * 0.15;
+        r = 62 + s; g = 160 + s; b = 74 + s * 0.5; break;
+      }
+      case GUNPOWDER: {
+        const s = (v - 128) * 0.12;
+        r = 62 + s; g = 60 + s; b = 56 + s; break;
+      }
+      case ASH: {
+        const s = (v - 128) * 0.15;
+        r = 110 + s; g = 110 + s; b = 116 + s; break;
+      }
+      default: break;
+    }
+
+    const p = i << 2;
+    buf[p]     = r;
+    buf[p + 1] = g;
+    buf[p + 2] = b;
+    buf[p + 3] = 255;
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
+
+/* ============================================================
+   绘制工具
+   ============================================================ */
+let currentElement = SAND;
+let brushSize = 4;
+
+function spawnLife(t) {
+  if (t === FIRE)  return 150 + Math.random() * 90;
+  if (t === SMOKE) return 110 + Math.random() * 80;
+  if (t === STEAM) return 170 + Math.random() * 70;
+  return 0;
+}
+
+function paintDisc(cx, cy, radius, t) {
+  const r2 = radius * radius;
+  const erase = (t === EMPTY);
+  const prob = SPAWN[t];
+
+  for (let dy = -radius; dy <= radius; dy++) {
+    const y = cy + dy;
+    if (y < 0 || y >= H) continue;
+    for (let dx = -radius; dx <= radius; dx++) {
+      if (dx * dx + dy * dy > r2) continue;
+      const x = cx + dx;
+      if (x < 0 || x >= W) continue;
+
+      const i = y * W + x;
+
+      if (erase) {
+        type[i] = EMPTY; life[i] = 0;
+        continue;
+      }
+      if (type[i] !== EMPTY) continue;
+      if (Math.random() > prob) continue;
+
+      type[i] = t;
+      life[i] = spawnLife(t);
+      data[i] = (Math.random() * 256) | 0;
+    }
+  }
+}
+
+/* ============================================================
+   输入处理
+   ============================================================ */
+let drawing = false;
+let lastX = -1, lastY = -1;
+
+function getPos(e) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: Math.floor((e.clientX - rect.left) / rect.width  * W),
+    y: Math.floor((e.clientY - rect.top ) / rect.height * H)
+  };
+}
+
+function onDown(e) {
+  e.preventDefault();
+  drawing = true;
+  hintEl.classList.add('hide');
+  try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+  const p = getPos(e);
+  lastX = p.x; lastY = p.y;
+  paintDisc(p.x, p.y, brushSize, currentElement);
+}
+
+function onMove(e) {
+  if (!drawing) return;
+  e.preventDefault();
+  const p = getPos(e);
+
+  const dx = p.x - lastX, dy = p.y - lastY;
+  const dist = Math.hypot(dx, dy);
+  const stepLen = Math.max(1, brushSize * 0.6);
+  const steps = Math.min(64, Math.max(1, Math.ceil(dist / stepLen)));
+
+  for (let s = 1; s <= steps; s++) {
+    const x = Math.round(lastX + dx * s / steps);
+    const y = Math.round(lastY + dy * s / steps);
+    paintDisc(x, y, brushSize, currentElement);
+  }
+  lastX = p.x; lastY = p.y;
+}
+
+function onUp(e) {
+  drawing = false;
+  try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+}
+
+canvas.addEventListener('pointerdown', onDown);
+canvas.addEventListener('pointermove', onMove);
+canvas.addEventListener('pointerup', onUp);
+canvas.addEventListener('pointercancel', onUp);
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+/* ============================================================
+   界面构建
+   ============================================================ */
+const ELEMENT_LIST = [
+  { id: SAND,      name: '沙子',  color: '#d8b470' },
+  { id: WATER,     name: '水',    color: '#3b78dc' },
+  { id: STONE,     name: '石头',  color: '#7c7c84' },
+  { id: WOOD,      name: '木头',  color: '#8c5c2e' },
+  { id: FIRE,      name: '火',    color: '#ff8c28' },
+  { id: OIL,       name: '石油',  color: '#48361f' },
+  { id: LAVA,      name: '熔岩',  color: '#ff6e14' },
+  { id: ACID,      name: '酸',    color: '#96dc3c' },
+  { id: ICE,       name: '冰',    color: '#aadcff' },
+  { id: PLANT,     name: '植物',  color: '#3ea04a' },
+  { id: GUNPOWDER, name: '火药',  color: '#403e3a' },
+  { id: SMOKE,     name: '烟',    color: '#606068' },
+  { id: STEAM,     name: '蒸汽',  color: '#d6dcf0' },
+  { id: EMPTY,     name: '橡皮',  color: '#2a2a36' }
+];
+
+const elGrid = document.getElementById('elGrid');
+const buttons = new Map();
+
+ELEMENT_LIST.forEach(el => {
+  const btn = document.createElement('button');
+  btn.className = 'el-btn';
+  btn.innerHTML = `<span class="dot" style="background:${el.color}"></span><span>${el.name}</span>`;
+  btn.title = el.name;
+  btn.addEventListener('click', () => selectElement(el.id));
+  elGrid.appendChild(btn);
+  buttons.set(el.id, btn);
+});
+
+function selectElement(id) {
+  currentElement = id;
+  buttons.forEach((btn, key) => btn.classList.toggle('active', key === id));
+}
+selectElement(SAND);
+
+// 笔刷
+const brushInput = document.getElementById('brush');
+const brushVal   = document.getElementById('brushVal');
+brushInput.addEventListener('input', () => {
+  brushSize = parseInt(brushInput.value, 10);
+  brushVal.textContent = brushSize;
+});
+
+// 暂停 / 清空
+let paused = false;
+const pauseBtn = document.getElementById('pauseBtn');
+pauseBtn.addEventListener('click', () => {
+  paused = !paused;
+  pauseBtn.textContent = paused ? '继续' : '暂停';
+  pauseBtn.classList.toggle('on', paused);
+});
+
+document.getElementById('clearBtn').addEventListener('click', () => {
+  type.fill(EMPTY);
+  life.fill(0);
+  frame = 0;
+  render();
+});
+
+// 键盘快捷键
+window.addEventListener('keydown', e => {
+  if (e.code === 'Space') {
+    e.preventDefault();
+    pauseBtn.click();
+    return;
+  }
+  if (e.key >= '1' && e.key <= '9') {
+    const idx = parseInt(e.key, 10) - 1;
+    if (idx < ELEMENT_LIST.length) selectElement(ELEMENT_LIST[idx].id);
+  }
+  if (e.key === '0') {
+    if (ELEMENT_LIST.length >= 10) selectElement(ELEMENT_LIST[9].id);
+  }
+});
+
+/* ============================================================
+   主循环
+   ============================================================ */
+let lastCountFrame = -1;
+
+function loop() {
+  requestAnimationFrame(loop);
+
+  if (!paused) step();
+  render();
+
+  if ((frame & 31) === 0 && frame !== lastCountFrame) {
+    lastCountFrame = frame;
+    let c = 0;
+    for (let i = 0; i < N; i++) if (type[i] !== EMPTY) c++;
+    countEl.textContent = c.toLocaleString();
+  }
+}
+
+/* ============================================================
+   启动
+   ============================================================ */
+let resizeTimer = null;
+function scheduleResize() {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(resize, 120);
+}
+window.addEventListener('resize', scheduleResize);
+window.addEventListener('orientationchange', scheduleResize);
+
+resize();
+
+// 初始化一点开胃场景
+(function seed() {
+  const cx = W >> 1;
+  const groundY = H - 3;
+  for (let x = 0; x < W; x++) {
+    for (let y = groundY; y < H; y++) {
+      const i = y * W + x;
+      type[i] = STONE;
+      data[i] = (Math.random() * 256) | 0;
+    }
+  }
+  for (let y = groundY - 12; y < groundY; y++) {
+    for (let x = cx - 40; x < cx + 40; x++) {
+      if (x < 0 || x >= W) continue;
+      const i = y * W + x;
+      if (type[i] !== EMPTY) continue;
+      const d = Math.hypot(x - cx, (y - (groundY - 12)) * 1.4);
+      if (d < 38 + Math.random() * 6) {
+        type[i] = SAND;
+        data[i] = (Math.random() * 256) | 0;
+      }
+    }
+  }
+})();
+
+requestAnimationFrame(loop);
+
+})();
+</script>
+</body>
+</html>
